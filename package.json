@@ -6,7 +6,12 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite",
-    "start:backend": "node backend/server.js"
+    "start:backend": "node backend/server.js",
+    "migrate": "node backend/db/migrate.js",
+    "test": "node backend/verify-security.mjs",
+    "test:security": "node backend/verify-security.mjs",
+    "test:db": "node backend/verify-database.mjs",
+    "test:all": "node backend/verify-security.mjs && node backend/verify-database.mjs"
   },
   "dependencies": {
     "@emotion/react": "11.14.0",
@@ -40,16 +45,23 @@
     "@radix-ui/react-toggle": "1.1.2",
     "@radix-ui/react-toggle-group": "1.1.2",
     "@radix-ui/react-tooltip": "1.1.8",
+    "bcryptjs": "^3.0.3",
     "canvas-confetti": "1.9.4",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "cmdk": "1.1.1",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
     "date-fns": "3.6.0",
+    "dotenv": "^18.0.9",
     "embla-carousel-react": "8.6.0",
+    "express": "^4.18.2",
     "input-otp": "1.4.2",
+    "jsonwebtoken": "^9.0.3",
     "lucide-react": "0.487.0",
     "motion": "12.23.24",
     "next-themes": "0.4.6",
+    "pg": "^8.23.1",
     "react-day-picker": "8.10.1",
     "react-dnd": "16.0.1",
     "react-dnd-html5-backend": "16.0.1",
@@ -63,9 +75,7 @@
     "sonner": "2.0.3",
     "tailwind-merge": "3.2.0",
     "tw-animate-css": "1.3.8",
-    "vaul": "1.1.2",
-    "cors": "^2.8.5",
-    "express": "^4.18.2"
+    "vaul": "1.1.2"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.1.12",

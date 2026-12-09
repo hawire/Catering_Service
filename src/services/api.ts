@@ -1,16 +1,49 @@
-const API_BASE = import.meta.env.VITE_API_BASE || '/api';
+const rawBase = (import.meta as any).env?.VITE_API_BASE || '/api';
+const API_BASE = rawBase.endsWith('/') ? rawBase.slice(0, -1) : rawBase;
 
-const request = async <T>(endpoint: string, options: RequestInit = {}) => {
+export const getStoredToken = (): string | null => {
+  return localStorage.getItem('caterlink_token');
+};
+
+export const setStoredSession = (user: ApiUser, token?: string) => {
+  if (token) {
+    localStorage.setItem('caterlink_token', token);
+  }
+  localStorage.setItem('caterlink_users', JSON.stringify([user]));
+};
+
+export const clearStoredSession = () => {
+  localStorage.removeItem('caterlink_token');
+  localStorage.removeItem('caterlink_users');
+};
+
+const request = async <T>(endpoint: string, options: RequestInit = {}): Promise<T> => {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> || {}),
+  };
+
+  if (token && !headers['Authorization']) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
   const response = await fetch(`${API_BASE}${endpoint}`, {
-    headers: {
-      'Content-Type': 'application/json',
-    },
+    credentials: 'include',
     ...options,
+    headers,
   });
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(errorText || `API request failed: ${response.status}`);
+    let errorMessage = `API request failed (${response.status})`;
+    try {
+      const parsed = JSON.parse(errorText);
+      if (parsed.error) errorMessage = parsed.error;
+    } catch {
+      if (errorText) errorMessage = errorText;
+    }
+    throw new Error(errorMessage);
   }
 
   return (await response.json()) as T;
@@ -29,6 +62,7 @@ export interface ApiUser {
   imageUrl?: string;
   description?: string;
   createdAt?: string;
+  lastLogin?: string;
   isActive?: boolean;
   accountLocked?: boolean;
   loginAttempts?: number;
@@ -47,6 +81,7 @@ export interface ApiTransaction {
   eventDate?: string;
   eventTime?: string;
   guestCount?: number;
+  notes?: string;
   amount: number;
   commission: number;
   netAmount: number;
@@ -64,17 +99,110 @@ export interface ApiReview {
   date: string;
 }
 
+export interface AuthResponse {
+  message: string;
+  user: ApiUser;
+  token: string;
+}
+
+// Authentication Service Functions
+export const login = async (credentials: {
+  email: string;
+  password: string;
+  userType?: string;
+}): Promise<AuthResponse> => {
+  const res = await request<AuthResponse>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(credentials),
+  });
+  if (res.user && res.token) {
+    setStoredSession(res.user, res.token);
+  }
+  return res;
+};
+
+export const register = async (userData: {
+  email: string;
+  password: string;
+  name?: string;
+  phone?: string;
+  location?: string;
+  category?: string;
+  startingPricePerPerson?: number;
+  menuItems?: string[];
+  imageUrl?: string;
+  description?: string;
+  userType: string;
+}): Promise<AuthResponse> => {
+  const res = await request<AuthResponse>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(userData),
+  });
+  if (res.user && res.token) {
+    setStoredSession(res.user, res.token);
+  }
+  return res;
+};
+
+export const changePassword = async (passwords: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<{ message: string }> => {
+  return request<{ message: string }>('/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify(passwords),
+  });
+};
+
+export const logout = async (): Promise<void> => {
+  try {
+    await request<{ message: string }>('/auth/logout', {
+      method: 'POST',
+    });
+  } finally {
+    clearStoredSession();
+  }
+};
+
+export const getCurrentUser = async (): Promise<ApiUser> => {
+  return request<ApiUser>('/auth/me');
+};
+
+// Legacy Compatibility and Domain Functions
 export const getUsers = async (userType?: string): Promise<ApiUser[]> => {
   const query = userType ? `?type=${encodeURIComponent(userType)}` : '';
   return request<ApiUser[]>(`/users${query}`);
 };
 
 export const getUserByEmail = async (email: string): Promise<ApiUser | null> => {
-  const users = await request<ApiUser[]>(`/users?email=${encodeURIComponent(email)}`);
-  return users.length > 0 ? users[0] : null;
+  // If user is admin, can use /users?email
+  try {
+    const users = await request<ApiUser[]>(`/users?email=${encodeURIComponent(email)}`);
+    return users.length > 0 ? users[0] : null;
+  } catch {
+    return null;
+  }
 };
 
-export const createUser = async (userData: Partial<ApiUser> & { userType: string }) => {
+export const createUser = async (userData: Partial<ApiUser> & { userType: string; password?: string }) => {
+  // Direct creation uses /auth/register or /users
+  if (userData.password) {
+    const res = await register({
+      email: userData.email!,
+      password: userData.password,
+      name: userData.name,
+      phone: userData.phone,
+      location: userData.location,
+      category: userData.category,
+      startingPricePerPerson: userData.startingPricePerPerson,
+      menuItems: userData.menuItems,
+      imageUrl: userData.imageUrl,
+      description: userData.description,
+      userType: userData.userType,
+    });
+    return res.user;
+  }
+
   return request<ApiUser>('/users', {
     method: 'POST',
     body: JSON.stringify(userData),

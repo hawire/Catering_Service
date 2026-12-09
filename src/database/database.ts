@@ -9,8 +9,6 @@ const AUTHORIZED_ADMINS = [
   }
 ];
 
-const ADMIN_REGISTRATION_CODE = 'CATERLINK-ADMIN-2026';
-
 // Database interface
 interface DatabaseUser extends User {
   phone?: string;
@@ -273,11 +271,9 @@ class CaterLinkDatabase {
 
   // Create new user. Customers and providers can self-register; admin creation is restricted.
   createUser(userData: Omit<DatabaseUser, 'id' | 'createdAt' | 'loginAttempts' | 'accountLocked'> & { adminCode?: string }): DatabaseUser {
-    // Admin accounts require the unique admin registration code.
+    // Prohibit public creation of administrator accounts
     if (userData.userType === 'admin') {
-      if (userData.adminCode !== ADMIN_REGISTRATION_CODE) {
-        throw new Error('Invalid admin registration code. Only users with the admin code can be registered as admin.');
-      }
+      throw new Error('Unauthorized: Administrator accounts cannot be registered publicly.');
     }
 
     // Check if email already exists

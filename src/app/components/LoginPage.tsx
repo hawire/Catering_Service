@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useSearchParams, useNavigate } from "react-router";
-import { User, ChefHat, Mail, Lock, Eye, EyeOff, Shield } from "lucide-react";
-import { createUser, getUserByEmail } from "../../services/api";
+import { User, ChefHat, Mail, Lock, Eye, EyeOff, Shield, Info } from "lucide-react";
+import { login, register } from "../../services/api";
 import logoUrl from "../../assets/caterlink-logo.png";
 
 export function LoginPage() {
@@ -23,47 +23,55 @@ export function LoginPage() {
     description: "Authentic Ethiopian catering with fresh traditional plates.",
     imageUrl: "",
     password: "",
-    adminCode: "",
   });
   const [error, setError] = useState("");
+  const [infoMessage, setInfoMessage] = useState("");
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setInfoMessage("");
 
     if (isLogin) {
+      if (!formData.password) {
+        setError("Password is required to sign in.");
+        return;
+      }
+
       try {
-        const existingUser = await getUserByEmail(formData.email);
+        const res = await login({
+          email: formData.email,
+          password: formData.password,
+          userType,
+        });
 
-        if (!existingUser || existingUser.userType !== userType) {
-          setError("Account not found. Please sign up first to create an account.");
-          setIsLogin(false);
-          return;
-        }
-
-        if (userType === 'admin' && existingUser.userType !== 'admin') {
-          setError("Access denied. Only authorized administrators can login as admin.");
-          return;
-        }
-
-        localStorage.setItem('caterlink_users', JSON.stringify([existingUser]));
-
-        if (userType === "provider") {
+        if (res.user.userType === "provider") {
           navigate("/dashboard");
-        } else if (userType === "admin") {
+        } else if (res.user.userType === "admin") {
           navigate("/admin");
         } else {
           navigate("/providers");
         }
       } catch (err: any) {
         console.error('Failed to login:', err);
-        setError(err.message || "Could not login at this time.");
+        setError(err.message || "Invalid email or password.");
       }
     } else {
+      if (userType === 'admin') {
+        setError("Administrator accounts cannot be publicly registered. Please sign in with your administrator credentials.");
+        return;
+      }
+
+      if (!formData.password || formData.password.length < 8) {
+        setError("Password must be at least 8 characters long.");
+        return;
+      }
+
       try {
-        const newUser = await createUser({
+        const res = await register({
           name: formData.name,
           email: formData.email,
+          password: formData.password,
           phone: formData.phone,
           location: formData.location,
           category: userType === 'provider' ? formData.category : undefined,
@@ -72,16 +80,10 @@ export function LoginPage() {
           imageUrl: formData.imageUrl || undefined,
           description: userType === 'provider' ? formData.description : undefined,
           userType,
-          isActive: true,
-          ...(userType === 'admin' ? { adminCode: formData.adminCode } : {}),
         });
 
-        localStorage.setItem('caterlink_users', JSON.stringify([newUser]));
-
-        if (userType === "provider") {
+        if (res.user.userType === "provider") {
           navigate("/dashboard");
-        } else if (userType === "admin") {
-          navigate("/admin");
         } else {
           navigate("/providers");
         }
@@ -116,7 +118,12 @@ export function LoginPage() {
 
           <div className="grid grid-cols-3 gap-4 mb-6">
             <button
-              onClick={() => setUserType("customer")}
+              type="button"
+              onClick={() => {
+                setUserType("customer");
+                setError("");
+                setInfoMessage("");
+              }}
               className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${
                 userType === "customer"
                   ? "border-primary bg-primary/10"
@@ -130,7 +137,12 @@ export function LoginPage() {
             </button>
 
             <button
-              onClick={() => setUserType("provider")}
+              type="button"
+              onClick={() => {
+                setUserType("provider");
+                setError("");
+                setInfoMessage("");
+              }}
               className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${
                 userType === "provider"
                   ? "border-primary bg-primary/10"
@@ -144,7 +156,13 @@ export function LoginPage() {
             </button>
 
             <button
-              onClick={() => setUserType("admin")}
+              type="button"
+              onClick={() => {
+                setUserType("admin");
+                setIsLogin(true); // Admins can only sign in
+                setError("");
+                setInfoMessage("");
+              }}
               className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${
                 userType === "admin"
                   ? "border-primary bg-primary/10"
@@ -158,191 +176,210 @@ export function LoginPage() {
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {error && (
-              <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4">
-                <p className="text-sm text-destructive">{error}</p>
-              </div>
-            )}
-
-            {!isLogin && (
-              <div>
-                <label className="block text-sm font-medium mb-2">
-                  {userType === "provider" ? "Business Name" : userType === "admin" ? "Administrator Name" : "Full Name"}
-                </label>
-                <input
-                  type="text"
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  placeholder={userType === "provider" ? "Mama Almaz Kitchen" : userType === "admin" ? "Admin User" : "John Doe"}
-                  className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
-                  required={!isLogin}
-                />
-              </div>
-            )}
-
-            <div>
-              <label className="block text-sm font-medium mb-2">Email</label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
-                <input
-                  type="email"
-                  value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  placeholder="your@email.com"
-                  className="w-full pl-10 pr-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
-                  required
-                />
-              </div>
+          {!isLogin && userType === 'admin' ? (
+            <div className="bg-muted p-6 rounded-xl border border-border text-center space-y-4">
+              <Shield className="w-10 h-10 text-primary mx-auto" />
+              <h3 className="font-bold text-lg">Administrator Access</h3>
+              <p className="text-sm text-muted-foreground">
+                Administrator accounts cannot be self-registered. If you have been granted administrative privileges, please sign in.
+              </p>
+              <button
+                type="button"
+                onClick={() => setIsLogin(true)}
+                className="w-full py-3 rounded-lg bg-primary text-primary-foreground font-medium hover:bg-primary/90 transition-colors"
+              >
+                Sign In as Administrator
+              </button>
             </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {error && (
+                <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4">
+                  <p className="text-sm text-destructive">{error}</p>
+                </div>
+              )}
 
-            {!isLogin && (
-              <div>
-                <label className="block text-sm font-medium mb-2">Phone</label>
-                <input
-                  type="tel"
-                  value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  placeholder="+251 911 123 456"
-                  className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
-                  required={!isLogin}
-                />
-              </div>
-            )}
+              {infoMessage && (
+                <div className="bg-primary/10 border border-primary/20 rounded-lg p-4 flex items-center gap-2">
+                  <Info className="w-4 h-4 text-primary shrink-0" />
+                  <p className="text-sm text-primary">{infoMessage}</p>
+                </div>
+              )}
 
-            {!isLogin && userType === 'provider' && (
-              <>
+              {!isLogin && (
                 <div>
-                  <label className="block text-sm font-medium mb-2">Business Location</label>
+                  <label className="block text-sm font-medium mb-2">
+                    {userType === "provider" ? "Business Name" : "Full Name"}
+                  </label>
                   <input
                     type="text"
-                    value={formData.location}
-                    onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-                    placeholder="Bahir Dar, Ethiopia"
+                    value={formData.name}
+                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                    placeholder={userType === "provider" ? "Mama Almaz Kitchen" : "Abebe Kebede"}
                     className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
-                    required
+                    required={!isLogin}
                   />
                 </div>
+              )}
 
-                <div>
-                  <label className="block text-sm font-medium mb-2">Catering Category</label>
-                  <select
-                    value={formData.category}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                    className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
-                  >
-                    <option value="traditional">Traditional</option>
-                    <option value="wedding">Wedding</option>
-                    <option value="holiday">Holiday</option>
-                    <option value="corporate">Corporate</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium mb-2">Starting Price Per Person</label>
-                  <input
-                    type="number"
-                    value={formData.startingPrice}
-                    onChange={(e) => setFormData({ ...formData, startingPrice: e.target.value })}
-                    placeholder="350"
-                    className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium mb-2">Food Items / Menu</label>
-                  <textarea
-                    value={formData.menuItems}
-                    onChange={(e) => setFormData({ ...formData, menuItems: e.target.value })}
-                    placeholder="Doro Wat, Kitfo, Shiro"
-                    rows={3}
-                    className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary resize-none"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium mb-2">Provider Description</label>
-                  <textarea
-                    value={formData.description}
-                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                    placeholder="Describe your catering specialty."
-                    rows={3}
-                    className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary resize-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium mb-2">Image URL</label>
-                  <input
-                    type="url"
-                    value={formData.imageUrl}
-                    onChange={(e) => setFormData({ ...formData, imageUrl: e.target.value })}
-                    placeholder="https://example.com/food.jpg"
-                    className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
-                  />
-                </div>
-              </>
-            )}
-
-            {!isLogin && userType === 'admin' && (
               <div>
-                <label className="block text-sm font-medium mb-2">Admin Registration Code</label>
-                <input
-                  type="text"
-                  value={formData.adminCode}
-                  onChange={(e) => setFormData({ ...formData, adminCode: e.target.value })}
-                  placeholder="Enter the admin code"
-                  className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
-                  required
-                />
+                <label className="block text-sm font-medium mb-2">Email Address</label>
+                <div className="relative">
+                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
+                  <input
+                    type="email"
+                    value={formData.email}
+                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    placeholder="your@email.com"
+                    className="w-full pl-10 pr-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
+                    required
+                  />
+                </div>
               </div>
-            )}
 
-            <div>
-              <label className="block text-sm font-medium mb-2">Password</label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
-                <input
-                  type={showPassword ? "text" : "password"}
-                  value={formData.password}
-                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                  placeholder="Enter your password"
-                  className="w-full pl-10 pr-12 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                >
-                  {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                </button>
+              {!isLogin && (
+                <div>
+                  <label className="block text-sm font-medium mb-2">Phone Number</label>
+                  <input
+                    type="tel"
+                    value={formData.phone}
+                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                    placeholder="+251 911 123 456"
+                    className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
+                    required={!isLogin}
+                  />
+                </div>
+              )}
+
+              {!isLogin && userType === 'provider' && (
+                <>
+                  <div>
+                    <label className="block text-sm font-medium mb-2">Business Location</label>
+                    <input
+                      type="text"
+                      value={formData.location}
+                      onChange={(e) => setFormData({ ...formData, location: e.target.value })}
+                      placeholder="Bahir Dar, Ethiopia"
+                      className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium mb-2">Catering Category</label>
+                    <select
+                      value={formData.category}
+                      onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                      className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
+                    >
+                      <option value="traditional">Traditional</option>
+                      <option value="wedding">Wedding</option>
+                      <option value="holiday">Holiday</option>
+                      <option value="corporate">Corporate</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium mb-2">Starting Price Per Person (Birr)</label>
+                    <input
+                      type="number"
+                      value={formData.startingPrice}
+                      onChange={(e) => setFormData({ ...formData, startingPrice: e.target.value })}
+                      placeholder="350"
+                      min="50"
+                      className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium mb-2">Food Items / Menu (comma-separated)</label>
+                    <textarea
+                      value={formData.menuItems}
+                      onChange={(e) => setFormData({ ...formData, menuItems: e.target.value })}
+                      placeholder="Doro Wat, Kitfo, Shiro"
+                      rows={3}
+                      className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary resize-none"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium mb-2">Provider Description</label>
+                    <textarea
+                      value={formData.description}
+                      onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                      placeholder="Describe your catering specialty and experience."
+                      rows={3}
+                      className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary resize-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium mb-2">Image URL (Optional)</label>
+                    <input
+                      type="url"
+                      value={formData.imageUrl}
+                      onChange={(e) => setFormData({ ...formData, imageUrl: e.target.value })}
+                      placeholder="https://images.unsplash.com/..."
+                      className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label className="block text-sm font-medium mb-2">Password</label>
+                <div className="relative">
+                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    value={formData.password}
+                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                    placeholder={isLogin ? "Enter your password" : "At least 8 characters"}
+                    minLength={8}
+                    className="w-full pl-10 pr-12 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    title={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                  </button>
+                </div>
               </div>
-            </div>
 
-            {isLogin && (
-              <div className="text-right">
-                <a href="#" className="text-sm text-primary hover:underline">
-                  Forgot password?
-                </a>
-              </div>
-            )}
+              {isLogin && (
+                <div className="text-right">
+                  <button
+                    type="button"
+                    onClick={() => setInfoMessage("For password resets, please contact support@caterlink.et or your administrator.")}
+                    className="text-sm text-primary hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+              )}
 
-            <button
-              type="submit"
-              className="w-full py-3 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors font-medium"
-            >
-              {isLogin ? "Sign In" : "Create Account"}
-            </button>
-          </form>
+              <button
+                type="submit"
+                className="w-full py-3 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors font-medium shadow-md"
+              >
+                {isLogin ? "Sign In" : "Create Account"}
+              </button>
+            </form>
+          )}
 
           <div className="mt-6 text-center">
             <button
+              type="button"
               onClick={() => {
                 setIsLogin(!isLogin);
                 setError("");
+                setInfoMessage("");
               }}
               className="text-sm text-muted-foreground hover:text-primary"
             >
@@ -359,14 +396,6 @@ export function LoginPage() {
               )}
             </button>
           </div>
-
-          {!isLogin && (
-            <div className="mt-4 p-4 bg-primary/5 rounded-lg border border-primary/20">
-              <p className="text-sm text-center text-muted-foreground">
-                <strong>Important:</strong> You must sign up first before you can sign in to access the platform.
-              </p>
-            </div>
-          )}
 
           <div className="mt-6 pt-6 border-t border-border text-center">
             <Link to="/" className="text-sm text-muted-foreground hover:text-primary">

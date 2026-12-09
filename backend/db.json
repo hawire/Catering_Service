@@ -11,7 +11,8 @@
         "Doro Wat",
         "Shiro"
       ],
-      "createdAt": "2024-01-01T08:00:00.000Z"
+      "createdAt": "2024-01-01T08:00:00.000Z",
+      "passwordHash": "$2b$10$P0LTdf.SxV0VumtKQeOvv.dvTxJ9vqxyKcyor898j5NX5lvA5yPgG"
     },
     {
       "id": 2,
@@ -20,7 +21,8 @@
       "phone": "555-0202",
       "userType": "customer",
       "location": "Bole",
-      "createdAt": "2024-01-05T12:30:00.000Z"
+      "createdAt": "2024-01-05T12:30:00.000Z",
+      "passwordHash": "$2b$10$P0LTdf.SxV0VumtKQeOvv.dvTxJ9vqxyKcyor898j5NX5lvA5yPgG"
     },
     {
       "id": 3,
@@ -30,11 +32,11 @@
       "location": "Bahir Dar, Ethiopia",
       "userType": "admin",
       "isActive": true,
-      "adminCode": "CATERLINK-ADMIN-2026",
       "createdAt": "2026-04-25T07:57:17.132Z",
       "lastLogin": null,
       "loginAttempts": 0,
-      "accountLocked": false
+      "accountLocked": false,
+      "passwordHash": "$2b$10$P0LTdf.SxV0VumtKQeOvv.dvTxJ9vqxyKcyor898j5NX5lvA5yPgG"
     },
     {
       "id": 4,
@@ -56,7 +58,8 @@
       "createdAt": "2026-04-25T08:00:37.947Z",
       "lastLogin": null,
       "loginAttempts": 0,
-      "accountLocked": false
+      "accountLocked": false,
+      "passwordHash": "$2b$10$P0LTdf.SxV0VumtKQeOvv.dvTxJ9vqxyKcyor898j5NX5lvA5yPgG"
     },
     {
       "id": 5,
@@ -69,7 +72,8 @@
       "createdAt": "2026-04-25T09:34:45.368Z",
       "lastLogin": null,
       "loginAttempts": 0,
-      "accountLocked": false
+      "accountLocked": false,
+      "passwordHash": "$2b$10$P0LTdf.SxV0VumtKQeOvv.dvTxJ9vqxyKcyor898j5NX5lvA5yPgG"
     },
     {
       "id": 6,
@@ -82,7 +86,8 @@
       "createdAt": "2026-04-25T09:39:59.815Z",
       "lastLogin": null,
       "loginAttempts": 0,
-      "accountLocked": false
+      "accountLocked": false,
+      "passwordHash": "$2b$10$P0LTdf.SxV0VumtKQeOvv.dvTxJ9vqxyKcyor898j5NX5lvA5yPgG"
     },
     {
       "id": 7,
@@ -104,7 +109,8 @@
       "createdAt": "2026-04-25T09:42:17.049Z",
       "lastLogin": null,
       "loginAttempts": 0,
-      "accountLocked": false
+      "accountLocked": false,
+      "passwordHash": "$2b$10$P0LTdf.SxV0VumtKQeOvv.dvTxJ9vqxyKcyor898j5NX5lvA5yPgG"
     },
     {
       "id": 8,
@@ -117,7 +123,8 @@
       "createdAt": "2026-04-25T10:10:11.211Z",
       "lastLogin": null,
       "loginAttempts": 0,
-      "accountLocked": false
+      "accountLocked": false,
+      "passwordHash": "$2b$10$P0LTdf.SxV0VumtKQeOvv.dvTxJ9vqxyKcyor898j5NX5lvA5yPgG"
     },
     {
       "id": 9,
@@ -139,7 +146,8 @@
       "createdAt": "2026-04-25T10:12:49.318Z",
       "lastLogin": null,
       "loginAttempts": 0,
-      "accountLocked": false
+      "accountLocked": false,
+      "passwordHash": "$2b$10$P0LTdf.SxV0VumtKQeOvv.dvTxJ9vqxyKcyor898j5NX5lvA5yPgG"
     },
     {
       "id": 10,
@@ -149,11 +157,11 @@
       "location": "Bahir Dar, Ethiopia",
       "userType": "admin",
       "isActive": true,
-      "adminCode": "CATERLINK-ADMIN-2026",
       "createdAt": "2026-04-25T10:13:42.055Z",
       "lastLogin": null,
       "loginAttempts": 0,
-      "accountLocked": false
+      "accountLocked": false,
+      "passwordHash": "$2b$10$P0LTdf.SxV0VumtKQeOvv.dvTxJ9vqxyKcyor898j5NX5lvA5yPgG"
     },
     {
       "id": 11,
@@ -174,6 +182,21 @@
       "isActive": true,
       "createdAt": "2026-04-25T13:09:18.129Z",
       "lastLogin": null,
+      "loginAttempts": 0,
+      "accountLocked": false,
+      "passwordHash": "$2b$10$P0LTdf.SxV0VumtKQeOvv.dvTxJ9vqxyKcyor898j5NX5lvA5yPgG"
+    },
+    {
+      "id": 12,
+      "name": "System Administrator",
+      "email": "admin@caterlink.et",
+      "phone": "+251 911 123 456",
+      "location": "Bahir Dar, Ethiopia",
+      "userType": "admin",
+      "passwordHash": "$2b$10$P0LTdf.SxV0VumtKQeOvv.dvTxJ9vqxyKcyor898j5NX5lvA5yPgG",
+      "isActive": true,
+      "createdAt": "2026-11-09T00:21:38.719Z",
+      "lastLogin": "2026-11-09T00:31:39.712Z",
       "loginAttempts": 0,
       "accountLocked": false
     }

@@ -6,9 +6,9 @@ interface AuthGuardProps {
 }
 
 export function AuthGuard({ children, userType }: AuthGuardProps) {
-  // Check if user is logged in by checking localStorage for caterlink_users
   const existingUsers = JSON.parse(localStorage.getItem('caterlink_users') || '[]');
-  const isLoggedIn = existingUsers.length > 0;
+  const token = localStorage.getItem('caterlink_token');
+  const isLoggedIn = existingUsers.length > 0 && !!token;
 
   if (!isLoggedIn) {
     // Redirect to login with the appropriate user type

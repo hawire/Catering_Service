@@ -84,6 +84,7 @@ export function BookingPage() {
         eventDate: formData.date,
         eventTime: formData.time,
         guestCount: parseInt(formData.guestCount),
+        notes: formData.notes ? formData.notes.trim() : undefined,
         amount: totalAmount,
         commission: commission,
         netAmount: netAmount,

@@ -355,10 +355,10 @@ export function ProviderProfilePage() {
 
                 <Link
                   to={isProvider ? "/dashboard" : `/booking/${provider.id}`}
-                  className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+                  className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors font-medium shadow-md"
                 >
                   <Users className="w-5 h-5" />
-                  {isProvider ? "Dashboard" : "Dashboard"}
+                  {isProvider ? "Provider Dashboard" : "Book Catering"}
                   <ChevronRight className="w-5 h-5" />
                 </Link>
               </div>
