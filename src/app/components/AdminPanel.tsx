@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { Users, Shield, Store, UserCheck, UserX, BarChart3, AlertTriangle } from "lucide-react";
 import { getAuthorizedAdmins } from "../../database/database";
 import { getAdminStats, getUsers, getTransactions, updateUser } from "../../services/api";
+import { exportTransactionsAsPdf, exportTransactionsAsPng } from "../../utils/transactionReportExport";
 
 interface DatabaseUser {
   id: number;
@@ -23,6 +24,8 @@ export function AdminPanel() {
   const [transactionStats, setTransactionStats] = useState<any>(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [exportingFormat, setExportingFormat] = useState<'pdf' | 'image' | null>(null);
+  const [exportError, setExportError] = useState('');
 
   useEffect(() => {
     loadData();
@@ -65,136 +68,32 @@ export function AdminPanel() {
     }
   };
 
-  const escapePdfText = (text: string) =>
-    text
-      .replace(/\\/g, "\\\\")
-      .replace(/\(/g, "\\(")
-      .replace(/\)/g, "\\)")
-      .replace(/\r/g, "")
-      .replace(/\n/g, "\\n");
-
-  const buildTransactionText = () => {
-    const header = [
-      'CaterLink Transaction History',
-      `Generated on ${new Date().toLocaleString()}`,
-      '',
-      'ID | Provider | Customer | Email | Event | Amount | Status | Date',
-      '---|---|---|---|---|---|---|---',
-    ];
-
-    const rows = transactions.map((transaction) =>
-      `${transaction.id} | ${transaction.providerName} | ${transaction.customerName} | ${transaction.customerEmail} | ${transaction.eventType} | ${transaction.amount} | ${transaction.status} | ${new Date(transaction.date).toLocaleString()}`
-    );
-
-    return [...header, ...rows].join('\n');
-  };
-
-  const createTransactionCanvas = () => {
-    const lines = buildTransactionText().split('\n');
-    const margin = 20;
-    const lineHeight = 24;
-    const width = 1200;
-    const height = margin * 2 + lineHeight * lines.length;
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return canvas;
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-    ctx.fillStyle = '#111827';
-    ctx.font = '18px Arial';
-
-    lines.forEach((line, index) => {
-      const y = margin + (index + 1) * lineHeight;
-      ctx.fillText(line, margin, y);
-    });
-
-    return canvas;
-  };
-
-  const createPdfBlob = async () => {
-    const canvas = createTransactionCanvas();
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
-    const base64 = dataUrl.split(',')[1] || '';
-    const imageBytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    const width = canvas.width;
-    const height = canvas.height;
-    const encoder = new TextEncoder();
-
-    const content = `q\n${width} 0 0 ${height} 0 0 cm\n/Im1 Do\nQ\n`;
-    const contentBytes = encoder.encode(content);
-
-    const objects: Uint8Array[] = [];
-    const objectStrings = [
-      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
-      `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`,
-      `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n`,
-      `4 0 obj\n<< /Length ${contentBytes.length} >>\nstream\n${content}endstream\nendobj\n`,
-      `5 0 obj\n<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${imageBytes.length} >>\nstream\n`,
-    ];
-
-    for (let i = 0; i < objectStrings.length - 1; i++) {
-      objects.push(encoder.encode(objectStrings[i]));
-    }
-    objects.push(encoder.encode(objectStrings[4]));
-    objects.push(imageBytes);
-    objects.push(encoder.encode('\nendstream\nendobj\n'));
-
-    let pdfData = encoder.encode('%PDF-1.4\n');
-    let position = pdfData.length;
-    const offsets: number[] = [];
-
-    for (const object of objects) {
-      offsets.push(position);
-      const nextBuffer = new Uint8Array(pdfData.length + object.length);
-      nextBuffer.set(pdfData, 0);
-      nextBuffer.set(object, pdfData.length);
-      pdfData = nextBuffer;
-      position += object.length;
-    }
-
-    const xrefHeader = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-    const xrefEntries = offsets
-      .map((offset) => `${offset.toString().padStart(10, '0')} 00000 n \n`)
-      .join('');
-    const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${position}\n%%EOF`;
-    const xrefBytes = encoder.encode(`${xrefHeader}${xrefEntries}${trailer}`);
-
-    const finalPdf = new Uint8Array(pdfData.length + xrefBytes.length);
-    finalPdf.set(pdfData, 0);
-    finalPdf.set(xrefBytes, pdfData.length);
-
-    return new Blob([finalPdf], { type: 'application/pdf' });
-  };
-
-  const createTransactionImageBlob = async () => {
-    const canvas = createTransactionCanvas();
-    return new Promise<Blob>((resolve) => {
-      canvas.toBlob((blob) => {
-        resolve(blob || new Blob());
-      }, 'image/png');
-    });
-  };
-
-  const downloadBlob = (blob: Blob, filename: string) => {
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    anchor.click();
-    URL.revokeObjectURL(url);
-  };
-
   const downloadTransactionsAsPdf = async () => {
-    const pdfBlob = await createPdfBlob();
-    downloadBlob(pdfBlob, 'transaction-history.pdf');
+    if (exportingFormat) return;
+    setExportError('');
+    setExportingFormat('pdf');
+    try {
+      await exportTransactionsAsPdf(transactions, 'transaction-history.pdf');
+    } catch (err: any) {
+      console.error('Failed to export transaction history PDF:', err);
+      setExportError(err?.message || 'Unable to export transaction history PDF. Please try again.');
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   const downloadTransactionsAsImage = async () => {
-    const imageBlob = await createTransactionImageBlob();
-    downloadBlob(imageBlob, 'transaction-history.png');
+    if (exportingFormat) return;
+    setExportError('');
+    setExportingFormat('image');
+    try {
+      await exportTransactionsAsPng(transactions, 'transaction-history.png');
+    } catch (err: any) {
+      console.error('Failed to export transaction history PNG:', err);
+      setExportError(err?.message || 'Unable to export transaction history image. Please try again.');
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   const authorizedAdmins = getAuthorizedAdmins();
@@ -340,18 +239,26 @@ export function AdminPanel() {
             <div className="flex gap-3">
               <button
                 onClick={downloadTransactionsAsPdf}
-                className="px-5 py-3 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+                disabled={exportingFormat !== null}
+                className="px-5 py-3 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-60 transition-colors"
               >
-                Export PDF
+                {exportingFormat === 'pdf' ? 'Exporting PDF...' : 'Export PDF'}
               </button>
               <button
                 onClick={downloadTransactionsAsImage}
-                className="px-5 py-3 rounded-lg border border-border hover:bg-muted transition-colors"
+                disabled={exportingFormat !== null}
+                className="px-5 py-3 rounded-lg border border-border hover:bg-muted disabled:opacity-60 transition-colors"
               >
-                Export Image
+                {exportingFormat === 'image' ? 'Exporting Image...' : 'Export Image'}
               </button>
             </div>
           </div>
+
+          {exportError && (
+            <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4 mb-4">
+              <p className="text-sm text-destructive">{exportError}</p>
+            </div>
+          )}
 
           {transactions.length > 0 ? (
             <div className="overflow-x-auto">
