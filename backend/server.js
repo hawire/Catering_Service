@@ -3,9 +3,11 @@ import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { query, transaction, initSchema, closePool } from './db/client.js';
 import { runMigration } from './db/migrate.js';
+import { sendPasswordResetEmail, buildResetPasswordUrl } from './services/email.js';
 
 dotenv.config();
 
@@ -72,24 +74,38 @@ app.use(cors({
 app.use(express.json());
 app.use(cookieParser());
 
-// In-memory rate limiting for login attempts: max 5 failed attempts per 15 minutes
+// In-memory rate limiting (note: resets on server restart; single-instance scope)
+const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const RATE_LIMIT_MAX_MAP_ENTRIES = 5000;
 const loginRateLimitMap = new Map();
+
+function pruneRateLimitMap(map, now, windowMs) {
+  for (const [key, rec] of map.entries()) {
+    if (now - rec.firstAttempt > windowMs) {
+      map.delete(key);
+    }
+  }
+  while (map.size >= RATE_LIMIT_MAX_MAP_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
 
 function checkLoginRateLimit(identifier) {
   const now = Date.now();
-  const windowMs = 15 * 60 * 1000;
   const maxAttempts = 5;
 
   const record = loginRateLimitMap.get(identifier);
   if (!record) return { allowed: true };
 
-  if (now - record.firstAttempt > windowMs) {
+  if (now - record.firstAttempt > RATE_LIMIT_WINDOW_MS) {
     loginRateLimitMap.delete(identifier);
     return { allowed: true };
   }
 
   if (record.attempts >= maxAttempts) {
-    const retryAfterSeconds = Math.ceil((windowMs - (now - record.firstAttempt)) / 1000);
+    const retryAfterSeconds = Math.ceil((RATE_LIMIT_WINDOW_MS - (now - record.firstAttempt)) / 1000);
     return { allowed: false, retryAfterSeconds };
   }
 
@@ -98,10 +114,10 @@ function checkLoginRateLimit(identifier) {
 
 function recordFailedLogin(identifier) {
   const now = Date.now();
-  const windowMs = 15 * 60 * 1000;
+  pruneRateLimitMap(loginRateLimitMap, now, RATE_LIMIT_WINDOW_MS);
   const record = loginRateLimitMap.get(identifier);
 
-  if (!record || now - record.firstAttempt > windowMs) {
+  if (!record || now - record.firstAttempt > RATE_LIMIT_WINDOW_MS) {
     loginRateLimitMap.set(identifier, { attempts: 1, firstAttempt: now });
   } else {
     record.attempts += 1;
@@ -110,6 +126,95 @@ function recordFailedLogin(identifier) {
 
 function clearLoginRateLimit(identifier) {
   loginRateLimitMap.delete(identifier);
+}
+
+// Dual rate limiting for forgot-password requests (by IP and by normalized email)
+const forgotPasswordIpRateMap = new Map();
+const forgotPasswordEmailRateMap = new Map();
+
+function checkForgotPasswordRateLimit(ip, email) {
+  const now = Date.now();
+  const maxPerIp = 10;
+  const maxPerEmail = 3;
+  const ipKey = String(ip || 'unknown').trim();
+  const emailKey = String(email || '').trim().toLowerCase();
+
+  pruneRateLimitMap(forgotPasswordIpRateMap, now, RATE_LIMIT_WINDOW_MS);
+  pruneRateLimitMap(forgotPasswordEmailRateMap, now, RATE_LIMIT_WINDOW_MS);
+
+  const ipRec = forgotPasswordIpRateMap.get(ipKey);
+  const emailRec = forgotPasswordEmailRateMap.get(emailKey);
+
+  if (ipRec && ipRec.count >= maxPerIp) {
+    return false;
+  }
+  if (emailRec && emailRec.count >= maxPerEmail) {
+    return false;
+  }
+
+  if (!ipRec) {
+    forgotPasswordIpRateMap.set(ipKey, { count: 1, firstAttempt: now });
+  } else {
+    ipRec.count += 1;
+  }
+
+  if (!emailRec) {
+    forgotPasswordEmailRateMap.set(emailKey, { count: 1, firstAttempt: now });
+  } else {
+    emailRec.count += 1;
+  }
+
+  return true;
+}
+
+export function resetForgotPasswordRateLimitsForTests() {
+  forgotPasswordIpRateMap.clear();
+  forgotPasswordEmailRateMap.clear();
+}
+
+function validateResetPasswordStrength(password) {
+  if (typeof password !== 'string' || password.trim().length < 8 || password.length < 8 || password.length > 128) {
+    return 'Password must be between 8 and 128 characters long.';
+  }
+  if (!/[a-zA-Z]/.test(password) || !/\d/.test(password)) {
+    return 'Password must contain at least one letter and one number.';
+  }
+  return null;
+}
+
+const RESET_TOKEN_HEX_REGEX = /^[a-f0-9]{64}$/i;
+const TOKEN_CLEANUP_RETENTION_MS = 24 * 60 * 60 * 1000;
+const TOKEN_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+let lastTokenCleanupAt = 0;
+
+/**
+ * Remove stale used or expired password-reset tokens older than retentionMs.
+ * Never deletes active tokens (used_at IS NULL AND expires_at > NOW()).
+ */
+export async function cleanupPasswordResetTokens({ retentionMs = TOKEN_CLEANUP_RETENTION_MS } = {}) {
+  const normalizedRetention = Math.max(0, Number(retentionMs) || 0);
+  const cutoffIso = new Date(Date.now() - normalizedRetention).toISOString();
+  const result = await query(
+    `DELETE FROM password_reset_tokens
+     WHERE (used_at IS NOT NULL OR expires_at <= NOW())
+       AND ((used_at IS NOT NULL AND used_at <= $1) OR expires_at <= $1);`,
+    [cutoffIso]
+  );
+  return result.rowCount || 0;
+}
+
+async function maybeCleanupPasswordResetTokens() {
+  const now = Date.now();
+  if (now - lastTokenCleanupAt < TOKEN_CLEANUP_INTERVAL_MS) {
+    return 0;
+  }
+  lastTokenCleanupAt = now;
+  try {
+    return await cleanupPasswordResetTokens();
+  } catch (err) {
+    console.error('[Token Cleanup Warning]', err.message);
+    return 0;
+  }
 }
 
 // Helpers to format database records to API response models
@@ -214,6 +319,7 @@ export async function ensureDatabaseReady() {
         await runMigration();
       }
       isDbReady = true;
+      void maybeCleanupPasswordResetTokens();
     } catch (err) {
       console.error('[DB Init Error]', err);
     }
@@ -243,12 +349,13 @@ app.get('/api/health', async (req, res) => {
 });
 
 // Helper to generate JWT token and set session cookie
-function issueSession(res, user) {
+function issueSession(res, user, tokenVersion = 0) {
   const payload = {
     id: user.id,
     email: user.email,
     userType: user.userType,
     name: user.name,
+    tokenVersion: Number(tokenVersion) || 0,
   };
 
   const token = jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
@@ -293,6 +400,12 @@ async function authenticateToken(req, res, next) {
 
     if (user.is_active === false || user.account_locked === true) {
       return res.status(403).json({ error: 'Account is deactivated or locked.' });
+    }
+
+    const dbTokenVersion = Number(user.token_version ?? 0);
+    const jwtTokenVersion = Number(decoded.tokenVersion ?? 0);
+    if (jwtTokenVersion !== dbTokenVersion) {
+      return res.status(401).json({ error: 'Session invalidated after password update. Please log in again.' });
     }
 
     req.user = await hydrateUser(user);
@@ -415,7 +528,7 @@ app.post('/api/auth/register', async (req, res) => {
     });
 
     const safeUser = await hydrateUser(createdUser);
-    const token = issueSession(res, safeUser);
+    const token = issueSession(res, safeUser, createdUser.token_version ?? 0);
 
     return res.status(201).json({
       message: 'Account created successfully.',
@@ -482,10 +595,14 @@ app.post('/api/auth/login', async (req, res) => {
 
     // Successful login: reset attempts and update timestamp
     clearLoginRateLimit(normalizedEmail);
-    await query('UPDATE users SET last_login = $1, login_attempts = 0 WHERE id = $2', [new Date().toISOString(), user.id]);
+    const loginUpdateRes = await query(
+      'UPDATE users SET last_login = $1, login_attempts = 0 WHERE id = $2 RETURNING *;',
+      [new Date().toISOString(), user.id]
+    );
+    const refreshedUser = loginUpdateRes.rows[0] || { ...user, login_attempts: 0 };
 
-    const safeUser = await hydrateUser(user);
-    const token = issueSession(res, safeUser);
+    const safeUser = await hydrateUser(refreshedUser);
+    const token = issueSession(res, safeUser, user.token_version ?? 0);
 
     return res.json({
       message: 'Login successful.',
@@ -524,12 +641,196 @@ app.post('/api/auth/change-password', authenticateToken, async (req, res) => {
     }
 
     const newHash = await bcrypt.hash(newPassword, 10);
-    await query('UPDATE users SET password_hash = $1 WHERE id = $2', [newHash, req.user.id]);
+    const updateRes = await query(
+      'UPDATE users SET password_hash = $1, token_version = COALESCE(token_version, 0) + 1, updated_at = NOW() WHERE id = $2 RETURNING *;',
+      [newHash, req.user.id]
+    );
+    const updatedRow = updateRes.rows[0];
+    const updatedTokenVersion = Number(updatedRow?.token_version ?? 0);
+    const safeUser = updatedRow ? await hydrateUser(updatedRow) : req.user;
+    const token = issueSession(res, safeUser, updatedTokenVersion);
 
-    return res.json({ message: 'Password updated successfully.' });
+    return res.json({
+      message: 'Password updated successfully.',
+      user: safeUser,
+      token,
+    });
   } catch (error) {
     console.error('[Change Password Error]', error);
     return res.status(500).json({ error: 'Internal server error during password update.' });
+  }
+});
+
+// POST /api/auth/forgot-password
+app.post('/api/auth/forgot-password', async (req, res) => {
+  await ensureDatabaseReady();
+  void maybeCleanupPasswordResetTokens();
+  const genericResponse = {
+    message: 'If an active account exists for that email address, password reset instructions have been sent.',
+  };
+
+  try {
+    const rawEmail = req.body?.email;
+    const normalizedEmail = String(rawEmail || '').trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!normalizedEmail || !emailRegex.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+
+    const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
+    if (!checkForgotPasswordRateLimit(clientIp, normalizedEmail)) {
+      return res.status(429).json({
+        error: 'Too many password reset requests. Please try again in 15 minutes.',
+      });
+    }
+
+    const result = await query(
+      'SELECT id, name, email, is_active, account_locked FROM users WHERE LOWER(email) = LOWER($1)',
+      [normalizedEmail]
+    );
+    const user = result.rows[0];
+
+    // Silently return generic response if account does not exist or is deactivated/locked
+    if (!user || user.is_active === false || user.account_locked === true) {
+      return res.status(200).json(genericResponse);
+    }
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+    await transaction(async (client) => {
+      await client.query(
+        'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL;',
+        [user.id]
+      );
+      await client.query(
+        'INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3);',
+        [user.id, tokenHash, expiresAt]
+      );
+    });
+
+    try {
+      const resetUrl = buildResetPasswordUrl(rawToken);
+      await sendPasswordResetEmail({
+        toEmail: user.email,
+        recipientName: user.name,
+        resetUrl,
+      });
+    } catch (deliveryError) {
+      // Remove undelivered token so stale tokens do not accumulate; keep response generic
+      await query('DELETE FROM password_reset_tokens WHERE token_hash = $1;', [tokenHash]).catch(() => {});
+      console.error('[Password Reset Delivery Failed]', deliveryError.message);
+    }
+
+    return res.status(200).json(genericResponse);
+  } catch (error) {
+    console.error('[Forgot Password Error]', error.message);
+    return res.status(200).json(genericResponse);
+  }
+});
+
+// POST /api/auth/reset-password
+app.post('/api/auth/reset-password', async (req, res) => {
+  await ensureDatabaseReady();
+  void maybeCleanupPasswordResetTokens();
+  try {
+    const rawToken = String(req.body?.token || '').trim();
+    const newPassword = req.body?.newPassword;
+
+    if (!RESET_TOKEN_HEX_REGEX.test(rawToken)) {
+      return res.status(400).json({ error: 'Invalid or malformed password reset token.' });
+    }
+
+    const passwordError = validateResetPasswordStrength(newPassword);
+    if (passwordError) {
+      return res.status(400).json({ error: passwordError });
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const newHash = await bcrypt.hash(newPassword, 10);
+
+    let resetUserEmail = null;
+    await transaction(async (client) => {
+      // Atomic single-use claim: row lock ensures concurrent requests cannot reuse the same token
+      const claimRes = await client.query(
+        `UPDATE password_reset_tokens
+         SET used_at = NOW()
+         WHERE token_hash = $1
+           AND used_at IS NULL
+           AND expires_at > NOW()
+         RETURNING id, user_id;`,
+        [tokenHash]
+      );
+
+      if (claimRes.rows.length === 0) {
+        const inspectRes = await client.query(
+          'SELECT used_at, expires_at FROM password_reset_tokens WHERE token_hash = $1;',
+          [tokenHash]
+        );
+        const existing = inspectRes.rows[0];
+        if (!existing) {
+          const err = new Error('Invalid or malformed password reset token.');
+          err.statusCode = 400;
+          throw err;
+        }
+        if (existing.used_at !== null) {
+          const err = new Error('This password reset link has already been used. Please request a new one.');
+          err.statusCode = 400;
+          throw err;
+        }
+        const err = new Error('This password reset link has expired. Please request a new one.');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const targetUserId = claimRes.rows[0].user_id;
+      const userRes = await client.query(
+        'SELECT id, email, is_active, account_locked FROM users WHERE id = $1 FOR UPDATE;',
+        [targetUserId]
+      );
+      const targetUser = userRes.rows[0];
+
+      if (!targetUser || targetUser.is_active === false || targetUser.account_locked === true) {
+        const err = new Error('Account is deactivated or locked.');
+        err.statusCode = 403;
+        throw err;
+      }
+
+      resetUserEmail = String(targetUser.email).toLowerCase();
+
+      // Update ONLY password_hash, failed login count, and token_version (revokes existing sessions)
+      await client.query(
+        `UPDATE users
+         SET password_hash = $1,
+             login_attempts = 0,
+             token_version = COALESCE(token_version, 0) + 1,
+             updated_at = NOW()
+         WHERE id = $2;`,
+        [newHash, targetUserId]
+      );
+
+      // Invalidate any remaining unused reset tokens for this account
+      await client.query(
+        'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL;',
+        [targetUserId]
+      );
+    });
+
+    if (resetUserEmail) {
+      clearLoginRateLimit(resetUserEmail);
+    }
+
+    return res.json({
+      message: 'Your password has been reset successfully. You may now sign in with your new password.',
+    });
+  } catch (error) {
+    if (error && error.statusCode) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
+    console.error('[Reset Password Error]', error.message);
+    return res.status(500).json({ error: 'Internal server error resetting password.' });
   }
 });
 

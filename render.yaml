@@ -28,3 +28,9 @@ services:
         # https://caterlink.vercel.app,http://localhost:5173
       - key: COOKIE_SAMESITE
         value: none
+      - key: FRONTEND_URL
+        value: https://catering-service-olive.vercel.app
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false

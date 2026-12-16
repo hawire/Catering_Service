@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useSearchParams, useNavigate } from "react-router";
 import { User, ChefHat, Mail, Lock, Eye, EyeOff, Shield, Info } from "lucide-react";
-import { login, register } from "../../services/api";
+import { login, register, requestPasswordReset } from "../../services/api";
 import logoUrl from "../../assets/caterlink-logo.png";
 
 export function LoginPage() {
@@ -26,6 +26,28 @@ export function LoginPage() {
   });
   const [error, setError] = useState("");
   const [infoMessage, setInfoMessage] = useState("");
+  const [isForgotPassword, setIsForgotPassword] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
+  const [sendingReset, setSendingReset] = useState(false);
+
+  const handleForgotPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setInfoMessage("");
+    setSendingReset(true);
+
+    try {
+      const res = await requestPasswordReset(resetEmail);
+      setInfoMessage(
+        res.message ||
+          "If an active account exists for that email address, password reset instructions have been sent."
+      );
+    } catch (err: any) {
+      setError(err?.message || "Unable to send password reset instructions right now.");
+    } finally {
+      setSendingReset(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,12 +129,18 @@ export function LoginPage() {
               />
             </div>
             <h2 className="text-3xl font-bold mb-2">
-              {isLogin ? "Welcome Back" : "Join CaterLink"}
+              {isForgotPassword
+                ? "Reset Password"
+                : isLogin
+                  ? "Welcome Back"
+                  : "Join CaterLink"}
             </h2>
             <p className="text-muted-foreground">
-              {isLogin
-                ? "Sign in to your existing account"
-                : "Create your account to get started"}
+              {isForgotPassword
+                ? "We will send a single-use reset link to your registered email"
+                : isLogin
+                  ? "Sign in to your existing account"
+                  : "Create your account to get started"}
             </p>
           </div>
 
@@ -121,6 +149,7 @@ export function LoginPage() {
               type="button"
               onClick={() => {
                 setUserType("customer");
+                setIsForgotPassword(false);
                 setError("");
                 setInfoMessage("");
               }}
@@ -140,6 +169,7 @@ export function LoginPage() {
               type="button"
               onClick={() => {
                 setUserType("provider");
+                setIsForgotPassword(false);
                 setError("");
                 setInfoMessage("");
               }}
@@ -160,6 +190,7 @@ export function LoginPage() {
               onClick={() => {
                 setUserType("admin");
                 setIsLogin(true); // Admins can only sign in
+                setIsForgotPassword(false);
                 setError("");
                 setInfoMessage("");
               }}
@@ -176,7 +207,59 @@ export function LoginPage() {
             </button>
           </div>
 
-          {!isLogin && userType === 'admin' ? (
+          {isForgotPassword ? (
+            <form onSubmit={handleForgotPasswordSubmit} className="space-y-4">
+              {error && (
+                <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4">
+                  <p className="text-sm text-destructive">{error}</p>
+                </div>
+              )}
+
+              {infoMessage && (
+                <div className="bg-primary/10 border border-primary/20 rounded-lg p-4 flex items-center gap-2">
+                  <Info className="w-4 h-4 text-primary shrink-0" />
+                  <p className="text-sm text-primary">{infoMessage}</p>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-sm font-medium mb-2">Registered Email Address</label>
+                <div className="relative">
+                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
+                  <input
+                    type="email"
+                    value={resetEmail}
+                    onChange={(e) => setResetEmail(e.target.value)}
+                    placeholder="your@email.com"
+                    className="w-full pl-10 pr-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
+                    required
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={sendingReset}
+                className="w-full py-3 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-60 transition-colors font-medium shadow-md"
+              >
+                {sendingReset ? "Sending Reset Link..." : "Send Reset Link"}
+              </button>
+
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsForgotPassword(false);
+                    setError("");
+                    setInfoMessage("");
+                  }}
+                  className="text-sm text-primary hover:underline"
+                >
+                  Back to Sign In
+                </button>
+              </div>
+            </form>
+          ) : !isLogin && userType === 'admin' ? (
             <div className="bg-muted p-6 rounded-xl border border-border text-center space-y-4">
               <Shield className="w-10 h-10 text-primary mx-auto" />
               <h3 className="font-bold text-lg">Administrator Access</h3>
@@ -356,7 +439,12 @@ export function LoginPage() {
                 <div className="text-right">
                   <button
                     type="button"
-                    onClick={() => setInfoMessage("For password resets, please contact support@caterlink.et or your administrator.")}
+                    onClick={() => {
+                      setResetEmail(formData.email);
+                      setIsForgotPassword(true);
+                      setError("");
+                      setInfoMessage("");
+                    }}
                     className="text-sm text-primary hover:underline"
                   >
                     Forgot password?
@@ -378,6 +466,7 @@ export function LoginPage() {
               type="button"
               onClick={() => {
                 setIsLogin(!isLogin);
+                setIsForgotPassword(false);
                 setError("");
                 setInfoMessage("");
               }}

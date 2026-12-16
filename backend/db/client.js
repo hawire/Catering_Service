@@ -20,11 +20,14 @@ class InMemoryDatabase {
     this.menuItems = new Map();
     this.transactions = new Map();
     this.reviews = new Map();
+    this.passwordResetTokens = new Map();
 
     this.userSeq = 1;
     this.menuItemSeq = 1;
     this.transactionSeq = 1;
     this.reviewSeq = 1;
+    this.resetTokenSeq = 1;
+    this._txQueue = Promise.resolve();
   }
 
   reset() {
@@ -33,10 +36,13 @@ class InMemoryDatabase {
     this.menuItems.clear();
     this.transactions.clear();
     this.reviews.clear();
+    this.passwordResetTokens.clear();
     this.userSeq = 1;
     this.menuItemSeq = 1;
     this.transactionSeq = 1;
     this.reviewSeq = 1;
+    this.resetTokenSeq = 1;
+    this._txQueue = Promise.resolve();
   }
 
   setSequence(name, val) {
@@ -80,41 +86,47 @@ class InMemoryDatabase {
       if (tbl === 'menu_items') count = this.menuItems.size;
       if (tbl === 'transactions') count = this.transactions.size;
       if (tbl === 'reviews') count = this.reviews.size;
+      if (tbl === 'password_reset_tokens') count = this.passwordResetTokens.size;
       return { rows: [{ count }], rowCount: 1 };
     }
 
-    // CREATE TABLE / INDEX statements
-    if (/^CREATE\s+/i.test(trimmed)) {
+    // CREATE / ALTER schema DDL statements
+    if (/^(?:CREATE|ALTER)\s+/i.test(trimmed)) {
       return { rows: [], rowCount: 0 };
     }
 
     // BEGIN / COMMIT / ROLLBACK with Atomic Snapshot Support
     if (/^BEGIN/i.test(trimmed)) {
+      const cloneMap = (m) => new Map(Array.from(m.entries()).map(([k, v]) => [k, { ...v }]));
       this._snapshot = {
-        users: new Map(this.users),
-        providerProfiles: new Map(this.providerProfiles),
-        menuItems: new Map(this.menuItems),
-        transactions: new Map(this.transactions),
-        reviews: new Map(this.reviews),
+        users: cloneMap(this.users),
+        providerProfiles: cloneMap(this.providerProfiles),
+        menuItems: cloneMap(this.menuItems),
+        transactions: cloneMap(this.transactions),
+        reviews: cloneMap(this.reviews),
+        passwordResetTokens: cloneMap(this.passwordResetTokens),
         userSeq: this.userSeq,
         menuItemSeq: this.menuItemSeq,
         transactionSeq: this.transactionSeq,
         reviewSeq: this.reviewSeq,
+        resetTokenSeq: this.resetTokenSeq,
       };
       return { rows: [], rowCount: 0 };
     }
 
     if (/^ROLLBACK/i.test(trimmed)) {
       if (this._snapshot) {
-        this.users = new Map(this._snapshot.users);
-        this.providerProfiles = new Map(this._snapshot.providerProfiles);
-        this.menuItems = new Map(this._snapshot.menuItems);
-        this.transactions = new Map(this._snapshot.transactions);
-        this.reviews = new Map(this._snapshot.reviews);
+        this.users = this._snapshot.users;
+        this.providerProfiles = this._snapshot.providerProfiles;
+        this.menuItems = this._snapshot.menuItems;
+        this.transactions = this._snapshot.transactions;
+        this.reviews = this._snapshot.reviews;
+        this.passwordResetTokens = this._snapshot.passwordResetTokens;
         this.userSeq = this._snapshot.userSeq;
         this.menuItemSeq = this._snapshot.menuItemSeq;
         this.transactionSeq = this._snapshot.transactionSeq;
         this.reviewSeq = this._snapshot.reviewSeq;
+        this.resetTokenSeq = this._snapshot.resetTokenSeq;
         this._snapshot = null;
       }
       return { rows: [], rowCount: 0 };
@@ -228,17 +240,25 @@ class InMemoryDatabase {
         this.setSequence('users_id_seq', id);
       } else {
         id = this.userSeq++;
-        name = params[0];
-        email = String(params[1]).toLowerCase();
-        phone = params[2] || '';
-        location = params[3] || 'Bahir Dar, Ethiopia';
-        user_type = params[4];
-        password_hash = params[5];
-        food_preferences = params[6] || '[]';
-        is_active = params[7] !== undefined ? Boolean(params[7]) : true;
-        account_locked = false;
-        login_attempts = 0;
-        last_login = new Date().toISOString();
+        const colsMatch = trimmed.match(/INSERT\s+INTO\s+users\s*\(([^)]+)\)/i);
+        const cols = colsMatch ? colsMatch[1].split(',').map((c) => c.trim().toLowerCase()) : [];
+        const getCol = (colName, fallbackIdx, defaultVal) => {
+          const idx = cols.indexOf(colName);
+          if (idx !== -1 && params[idx] !== undefined) return params[idx];
+          if (cols.length === 0 && params[fallbackIdx] !== undefined) return params[fallbackIdx];
+          return defaultVal;
+        };
+        name = getCol('name', 0, 'User');
+        email = String(getCol('email', 1, '')).toLowerCase();
+        phone = getCol('phone', 2, '');
+        location = getCol('location', 3, 'Bahir Dar, Ethiopia');
+        user_type = getCol('user_type', 4, 'customer');
+        password_hash = getCol('password_hash', 5, '');
+        food_preferences = getCol('food_preferences', 6, '[]');
+        is_active = Boolean(getCol('is_active', 7, true));
+        account_locked = Boolean(getCol('account_locked', -1, false));
+        login_attempts = Number(getCol('login_attempts', -1, 0));
+        last_login = getCol('last_login', -1, new Date().toISOString());
         created_at = new Date().toISOString();
       }
 
@@ -266,6 +286,7 @@ class InMemoryDatabase {
         is_active,
         account_locked,
         login_attempts,
+        token_version: 0,
         last_login,
         created_at,
         updated_at: new Date().toISOString(),
@@ -289,6 +310,12 @@ class InMemoryDatabase {
         user.login_attempts = (user.login_attempts || 0) + 1;
       } else if (/password_hash\s*=\s*\$1/i.test(trimmed)) {
         user.password_hash = params[0];
+        if (/login_attempts\s*=\s*0/i.test(trimmed)) {
+          user.login_attempts = 0;
+        }
+        if (/token_version\s*=\s*COALESCE\(token_version,\s*0\)\s*\+\s*1|token_version\s*=\s*token_version\s*\+\s*1/i.test(trimmed)) {
+          user.token_version = Number(user.token_version || 0) + 1;
+        }
       } else {
         // Dynamic update from PATCH
         // Matches SET name = $1, phone = $2, updated_at = NOW() WHERE id = $3
@@ -592,6 +619,97 @@ class InMemoryDatabase {
       return { rows: [revRecord], rowCount: 1 };
     }
 
+    // -------------------------------------------------------------
+    // PASSWORD RESET TOKENS QUERIES
+    // -------------------------------------------------------------
+
+    // Invalidate unused tokens for user_id
+    if (/UPDATE\s+password_reset_tokens\s+SET\s+used_at\s*=\s*NOW\(\)\s+WHERE\s+user_id\s*=\s*\$1\s+AND\s+used_at\s+IS\s+NULL/i.test(trimmed)) {
+      const uid = Number(params[0]);
+      const nowIso = new Date().toISOString();
+      let count = 0;
+      for (const t of this.passwordResetTokens.values()) {
+        if (t.user_id === uid && t.used_at === null) {
+          t.used_at = nowIso;
+          count++;
+        }
+      }
+      return { rows: [], rowCount: count };
+    }
+
+    // Atomic claim of unused, unexpired reset token by token_hash
+    if (/UPDATE\s+password_reset_tokens\s+SET\s+used_at\s*=\s*NOW\(\)\s+WHERE\s+token_hash\s*=\s*\$1\s+AND\s+used_at\s+IS\s+NULL\s+AND\s+expires_at\s*>\s*NOW\(\)/i.test(trimmed)) {
+      const tokenHash = String(params[0]);
+      const nowMs = Date.now();
+      for (const t of this.passwordResetTokens.values()) {
+        if (t.token_hash === tokenHash && t.used_at === null && new Date(t.expires_at).getTime() > nowMs) {
+          t.used_at = new Date(nowMs).toISOString();
+          return { rows: [{ id: t.id, user_id: t.user_id }], rowCount: 1 };
+        }
+      }
+      return { rows: [], rowCount: 0 };
+    }
+
+    // INSERT INTO password_reset_tokens
+    if (/INSERT\s+INTO\s+password_reset_tokens/i.test(trimmed)) {
+      const id = this.resetTokenSeq++;
+      const record = {
+        id,
+        user_id: Number(params[0]),
+        token_hash: String(params[1]),
+        expires_at: params[2],
+        used_at: params[3] !== undefined ? params[3] : null,
+        created_at: new Date().toISOString(),
+      };
+      this.passwordResetTokens.set(id, record);
+      return { rows: [record], rowCount: 1 };
+    }
+
+    // SELECT FROM password_reset_tokens WHERE token_hash = $1
+    if (/SELECT\s+.*FROM\s+password_reset_tokens\s+WHERE\s+token_hash\s*=\s*\$1/i.test(trimmed)) {
+      const tokenHash = String(params[0]);
+      const found = Array.from(this.passwordResetTokens.values()).filter((t) => t.token_hash === tokenHash);
+      return { rows: found, rowCount: found.length };
+    }
+
+    // SELECT FROM password_reset_tokens WHERE user_id = $1
+    if (/SELECT\s+.*FROM\s+password_reset_tokens\s+WHERE\s+user_id\s*=\s*\$1/i.test(trimmed)) {
+      const uid = Number(params[0]);
+      const found = Array.from(this.passwordResetTokens.values()).filter((t) => t.user_id === uid);
+      return { rows: found, rowCount: found.length };
+    }
+
+    // Cleanup expired or used password reset tokens (never deletes active tokens)
+    if (/DELETE\s+FROM\s+password_reset_tokens\s+WHERE\s+\(used_at\s+IS\s+NOT\s+NULL\s+OR\s+expires_at\s*<=\s*NOW\(\)\)/i.test(trimmed)) {
+      const cutoffMs = params[0] ? new Date(params[0]).getTime() : Date.now();
+      const nowMs = Date.now();
+      let count = 0;
+      for (const [id, t] of this.passwordResetTokens.entries()) {
+        const expiresMs = new Date(t.expires_at).getTime();
+        const usedMs = t.used_at !== null && t.used_at !== undefined ? new Date(t.used_at).getTime() : null;
+        const isActive = usedMs === null && expiresMs > nowMs;
+        if (isActive) continue;
+        if ((usedMs !== null && usedMs <= cutoffMs) || expiresMs <= cutoffMs) {
+          this.passwordResetTokens.delete(id);
+          count++;
+        }
+      }
+      return { rows: [], rowCount: count };
+    }
+
+    // DELETE FROM password_reset_tokens WHERE token_hash = $1
+    if (/DELETE\s+FROM\s+password_reset_tokens\s+WHERE\s+token_hash\s*=\s*\$1/i.test(trimmed)) {
+      const tokenHash = String(params[0]);
+      let count = 0;
+      for (const [id, t] of this.passwordResetTokens.entries()) {
+        if (t.token_hash === tokenHash) {
+          this.passwordResetTokens.delete(id);
+          count++;
+        }
+      }
+      return { rows: [], rowCount: count };
+    }
+
     // Fallback: return empty
     return { rows: [], rowCount: 0 };
   }
@@ -685,7 +803,14 @@ export async function transaction(callback) {
     }
   }
 
-  // In-Memory transaction
+  // In-Memory transaction (serialized so concurrent test transactions mirror row-lock isolation)
+  const prevQueue = memoryDb._txQueue || Promise.resolve();
+  let releaseLock;
+  memoryDb._txQueue = new Promise((resolve) => {
+    releaseLock = resolve;
+  });
+
+  await prevQueue;
   await memoryDb.query('BEGIN');
   try {
     const result = await callback(memoryDb);
@@ -694,6 +819,8 @@ export async function transaction(callback) {
   } catch (error) {
     await memoryDb.query('ROLLBACK');
     throw error;
+  } finally {
+    releaseLock();
   }
 }
 

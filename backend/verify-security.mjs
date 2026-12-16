@@ -235,23 +235,49 @@ async function runTests() {
     );
     adminToken = adminLoginData.token;
 
-    // Test 10: Authenticated Password Change
+    // Test 10: Authenticated Password Change (rotates session without logging caller out)
+    const oldCustomerToken = customerToken;
     const changePassRes = await fetch(`${baseUrl}/auth/change-password`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${customerToken}`,
+        Authorization: `Bearer ${oldCustomerToken}`,
       },
       body: JSON.stringify({
         currentPassword: testPassword,
         newPassword: 'BrandNewPassword2026!',
       }),
     });
+    const changePassData = await changePassRes.json();
+    const changePassCookie = changePassRes.headers.get('set-cookie') || '';
     assert(
-      changePassRes.status === 200,
-      'Authenticated user can update password via /api/auth/change-password',
-      `Expected status 200, got ${changePassRes.status}`
+      changePassRes.status === 200 &&
+        Boolean(changePassData.token) &&
+        changePassData.token !== oldCustomerToken &&
+        changePassCookie.includes('caterlink_session=') &&
+        changePassCookie.toLowerCase().includes('httponly'),
+      'Authenticated user updates password and receives replacement session token & HttpOnly cookie',
+      `Expected status 200 with rotated token and cookie, got status=${changePassRes.status}`
     );
+
+    const staleChangePassMeRes = await fetch(`${baseUrl}/auth/me`, {
+      headers: { Authorization: `Bearer ${oldCustomerToken}` },
+    });
+    assert(
+      staleChangePassMeRes.status === 401,
+      'Previous JWT session is invalidated after /api/auth/change-password',
+      `Expected status 401, got ${staleChangePassMeRes.status}`
+    );
+
+    const replacementMeRes = await fetch(`${baseUrl}/auth/me`, {
+      headers: { Authorization: `Bearer ${changePassData.token}` },
+    });
+    assert(
+      replacementMeRes.status === 200,
+      'Replacement session token from /api/auth/change-password remains authenticated on /api/auth/me',
+      `Expected status 200, got ${replacementMeRes.status}`
+    );
+    customerToken = changePassData.token;
 
     // Verify login with new password succeeds
     const newLoginRes = await fetch(`${baseUrl}/auth/login`, {

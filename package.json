@@ -11,7 +11,8 @@
     "test": "node backend/verify-security.mjs",
     "test:security": "node backend/verify-security.mjs",
     "test:db": "node backend/verify-database.mjs",
-    "test:all": "node backend/verify-security.mjs && node backend/verify-database.mjs"
+    "test:recovery": "node backend/verify-password-recovery.mjs",
+    "test:all": "node backend/verify-security.mjs && node backend/verify-database.mjs && node backend/verify-password-recovery.mjs"
   },
   "dependencies": {
     "@emotion/react": "11.14.0",

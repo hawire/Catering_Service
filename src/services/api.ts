@@ -147,10 +147,31 @@ export const register = async (userData: {
 export const changePassword = async (passwords: {
   currentPassword: string;
   newPassword: string;
-}): Promise<{ message: string }> => {
-  return request<{ message: string }>('/auth/change-password', {
+}): Promise<{ message: string; user?: ApiUser; token?: string }> => {
+  const res = await request<{ message: string; user?: ApiUser; token?: string }>('/auth/change-password', {
     method: 'POST',
     body: JSON.stringify(passwords),
+  });
+  if (res.user && res.token) {
+    setStoredSession(res.user, res.token);
+  }
+  return res;
+};
+
+export const requestPasswordReset = async (email: string): Promise<{ message: string }> => {
+  return request<{ message: string }>('/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+};
+
+export const resetPassword = async (payload: {
+  token: string;
+  newPassword: string;
+}): Promise<{ message: string }> => {
+  return request<{ message: string }>('/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
 };
 
