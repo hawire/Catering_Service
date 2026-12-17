@@ -5,9 +5,15 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
+import multer from 'multer';
 import { query, transaction, initSchema, closePool } from './db/client.js';
 import { runMigration } from './db/migrate.js';
 import { sendPasswordResetEmail, buildResetPasswordUrl } from './services/email.js';
+import {
+  MAX_PROVIDER_IMAGE_BYTES,
+  validateImageFile,
+  uploadProviderImage,
+} from './services/cloudinary.js';
 
 dotenv.config();
 
@@ -24,6 +30,24 @@ if (process.env.NODE_ENV === 'production') {
 const JWT_SECRET = process.env.JWT_SECRET || 'caterlink-secure-jwt-secret-key-2026-min32chars';
 const JWT_EXPIRES_IN = '7d';
 const COOKIE_NAME = 'caterlink_session';
+
+const providerImageUploadMiddleware = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_PROVIDER_IMAGE_BYTES,
+    files: 1,
+  },
+}).single('image');
+
+function isValidHttpImageUrl(value) {
+  if (!value) return true;
+  try {
+    const parsed = new URL(String(value).trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
 
 // Allowed origins whitelist for CORS (normalized without trailing slashes)
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
@@ -507,7 +531,7 @@ app.post('/api/auth/register', async (req, res) => {
           userRow.id,
           category || 'traditional',
           Number(startingPricePerPerson) || 350.00,
-          imageUrl ? String(imageUrl).trim() : '',
+          '', // Client-supplied registration image URLs are ignored; upload via /api/uploads/provider-image
           description ? String(description).trim() : '',
         ]);
 
@@ -1000,6 +1024,13 @@ app.patch('/api/users/:id', authenticateToken, async (req, res) => {
       allowedUserFields.push('name', 'phone', 'location');
     }
 
+    if (req.body.imageUrl !== undefined && allowedProfileFields.includes('image_url')) {
+      const candidateImageUrl = String(req.body.imageUrl || '').trim();
+      if (candidateImageUrl && !isValidHttpImageUrl(candidateImageUrl)) {
+        return res.status(400).json({ error: 'Image URL must be a valid HTTP or HTTPS URL.' });
+      }
+    }
+
     // Mapping between camelCase request body and snake_case DB columns
     const userUpdates = [];
     const userParams = [];
@@ -1045,7 +1076,8 @@ app.patch('/api/users/:id', authenticateToken, async (req, res) => {
         profileUpdates.push(`starting_price_per_person = $${profileParams.length}`);
       }
       if (req.body.imageUrl !== undefined && allowedProfileFields.includes('image_url')) {
-        profileParams.push(req.body.imageUrl);
+        const trimmedUrl = String(req.body.imageUrl || '').trim();
+        profileParams.push(trimmedUrl);
         profileUpdates.push(`image_url = $${profileParams.length}`);
       }
       if (req.body.description !== undefined && allowedProfileFields.includes('description')) {
@@ -1077,6 +1109,58 @@ app.patch('/api/users/:id', authenticateToken, async (req, res) => {
     console.error('[Patch User Error]', error);
     return res.status(500).json({ error: 'Internal server error updating user.' });
   }
+});
+
+// ==========================================
+// Provider Image Upload (Protected: Provider Only)
+// ==========================================
+
+app.post('/api/uploads/provider-image', authenticateToken, requireRole('provider'), (req, res) => {
+  providerImageUploadMiddleware(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      if (uploadErr.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({ error: 'Image file must be 5 MB or smaller.' });
+      }
+      return res.status(400).json({ error: 'Invalid image upload request.' });
+    }
+
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ error: 'Please select a JPEG, PNG, or WebP image file.' });
+    }
+
+    try {
+      const detected = validateImageFile(req.file.buffer, req.file.mimetype);
+      const { imageUrl } = await uploadProviderImage({
+        buffer: req.file.buffer,
+        mimeType: detected.mimeType,
+        ext: detected.ext,
+        providerId: req.user.id,
+      });
+
+      await query(
+        'UPDATE provider_profiles SET image_url = $1, updated_at = NOW() WHERE provider_id = $2;',
+        [imageUrl, req.user.id]
+      );
+
+      const userRes = await query('SELECT * FROM users WHERE id = $1', [req.user.id]);
+      const safeUser = userRes.rows[0] ? await hydrateUser(userRes.rows[0]) : { ...req.user, imageUrl };
+
+      return res.json({
+        message: 'Provider profile image uploaded successfully.',
+        imageUrl,
+        user: safeUser,
+      });
+    } catch (error) {
+      const status = error?.statusCode || 500;
+      const safeMessage = status >= 500 && status !== 502 && status !== 503 && status !== 504
+        ? 'Internal server error uploading image.'
+        : error.message;
+      if (status >= 500) {
+        console.error('[Provider Image Upload Error]', error.message);
+      }
+      return res.status(status).json({ error: safeMessage });
+    }
+  });
 });
 
 // GET /api/providers: Public marketplace directory (sanitized provider data)

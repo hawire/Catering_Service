@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams, useNavigate } from "react-router";
-import { User, ChefHat, Mail, Lock, Eye, EyeOff, Shield, Info } from "lucide-react";
-import { login, register, requestPasswordReset } from "../../services/api";
+import { User, ChefHat, Mail, Lock, Eye, EyeOff, Shield, Info, Upload, X, RefreshCw } from "lucide-react";
+import { login, register, requestPasswordReset, uploadProviderImage } from "../../services/api";
 import logoUrl from "../../assets/caterlink-logo.png";
+
+const MAX_PROVIDER_IMAGE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_PROVIDER_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 export function LoginPage() {
   const [searchParams] = useSearchParams();
@@ -21,14 +24,97 @@ export function LoginPage() {
     startingPrice: "350",
     menuItems: "Doro Wat,Kitfo,Shiro",
     description: "Authentic Ethiopian catering with fresh traditional plates.",
-    imageUrl: "",
     password: "",
   });
+  const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState("");
+  const [imageError, setImageError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [registeredPendingUpload, setRegisteredPendingUpload] = useState(false);
+  const [uploadFailureMessage, setUploadFailureMessage] = useState("");
+  const [isRetryingUpload, setIsRetryingUpload] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [error, setError] = useState("");
   const [infoMessage, setInfoMessage] = useState("");
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
   const [sendingReset, setSendingReset] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (imagePreviewUrl) {
+        URL.revokeObjectURL(imagePreviewUrl);
+      }
+    };
+  }, [imagePreviewUrl]);
+
+  const clearSelectedImage = () => {
+    setSelectedImageFile(null);
+    setImagePreviewUrl("");
+    setImageError("");
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
+  const resetUploadRecoveryState = () => {
+    setRegisteredPendingUpload(false);
+    setUploadFailureMessage("");
+    setImageError("");
+  };
+
+  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) {
+      return;
+    }
+
+    if (!ALLOWED_PROVIDER_IMAGE_TYPES.has(file.type)) {
+      setImageError("Unsupported image format. Please choose a JPEG, PNG, or WebP file.");
+      e.target.value = "";
+      return;
+    }
+
+    if (file.size <= 0) {
+      setImageError("Selected image file is empty.");
+      e.target.value = "";
+      return;
+    }
+
+    if (file.size > MAX_PROVIDER_IMAGE_BYTES) {
+      setImageError("Image file must be 5 MB or smaller.");
+      e.target.value = "";
+      return;
+    }
+
+    setImageError("");
+    setUploadFailureMessage("");
+    setSelectedImageFile(file);
+    setImagePreviewUrl(URL.createObjectURL(file));
+  };
+
+  const handleRetryImageUpload = async () => {
+    if (!selectedImageFile) {
+      setImageError("Please select a JPEG, PNG, or WebP image before retrying.");
+      return;
+    }
+
+    setImageError("");
+    setUploadFailureMessage("");
+    setIsRetryingUpload(true);
+
+    try {
+      await uploadProviderImage(selectedImageFile);
+      navigate("/dashboard");
+    } catch (err: any) {
+      setUploadFailureMessage(
+        err?.message ||
+          "Image upload failed again. Your account is still saved—you can retry or continue to your dashboard."
+      );
+    } finally {
+      setIsRetryingUpload(false);
+    }
+  };
 
   const handleForgotPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,6 +175,12 @@ export function LoginPage() {
         return;
       }
 
+      if (imageError) {
+        setError(imageError);
+        return;
+      }
+
+      setIsSubmitting(true);
       try {
         const res = await register({
           name: formData.name,
@@ -99,10 +191,23 @@ export function LoginPage() {
           category: userType === 'provider' ? formData.category : undefined,
           startingPricePerPerson: userType === 'provider' ? Number(formData.startingPrice) : undefined,
           menuItems: userType === 'provider' ? formData.menuItems.split(',').map((item) => item.trim()).filter(Boolean) : undefined,
-          imageUrl: formData.imageUrl || undefined,
           description: userType === 'provider' ? formData.description : undefined,
           userType,
         });
+
+        if (res.user.userType === "provider" && selectedImageFile) {
+          try {
+            await uploadProviderImage(selectedImageFile);
+            navigate("/dashboard");
+          } catch (uploadErr: any) {
+            setRegisteredPendingUpload(true);
+            setUploadFailureMessage(
+              uploadErr?.message ||
+                "Your provider account was created, but we could not upload your profile image right now."
+            );
+          }
+          return;
+        }
 
         if (res.user.userType === "provider") {
           navigate("/dashboard");
@@ -112,6 +217,8 @@ export function LoginPage() {
       } catch (err: any) {
         console.error('Failed to sign up:', err);
         setError(err.message || "Could not create account at this time.");
+      } finally {
+        setIsSubmitting(false);
       }
     }
   };
@@ -150,6 +257,7 @@ export function LoginPage() {
               onClick={() => {
                 setUserType("customer");
                 setIsForgotPassword(false);
+                resetUploadRecoveryState();
                 setError("");
                 setInfoMessage("");
               }}
@@ -170,6 +278,7 @@ export function LoginPage() {
               onClick={() => {
                 setUserType("provider");
                 setIsForgotPassword(false);
+                resetUploadRecoveryState();
                 setError("");
                 setInfoMessage("");
               }}
@@ -191,6 +300,7 @@ export function LoginPage() {
                 setUserType("admin");
                 setIsLogin(true); // Admins can only sign in
                 setIsForgotPassword(false);
+                resetUploadRecoveryState();
                 setError("");
                 setInfoMessage("");
               }}
@@ -207,7 +317,100 @@ export function LoginPage() {
             </button>
           </div>
 
-          {isForgotPassword ? (
+          {registeredPendingUpload ? (
+            <div className="space-y-4">
+              <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-4">
+                <p className="text-sm font-medium text-emerald-700">
+                  Account created and signed in.
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Your provider account is saved. You can retry uploading your profile image below or continue to your dashboard and upload one later.
+                </p>
+              </div>
+
+              {uploadFailureMessage && (
+                <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4">
+                  <p className="text-sm text-destructive">{uploadFailureMessage}</p>
+                </div>
+              )}
+
+              {imageError && (
+                <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4">
+                  <p className="text-sm text-destructive">{imageError}</p>
+                </div>
+              )}
+
+              <div className="space-y-3">
+                <label className="block text-sm font-medium">Profile Image (Optional)</label>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleImageSelect}
+                  aria-label="Choose provider profile image"
+                  className="hidden"
+                />
+                {imagePreviewUrl ? (
+                  <div className="relative rounded-lg border border-border overflow-hidden bg-muted/30 p-3">
+                    <img
+                      src={imagePreviewUrl}
+                      alt="Selected provider preview"
+                      className="w-full h-40 object-cover rounded-md"
+                    />
+                    <div className="flex items-center justify-between gap-2 mt-2 text-xs text-muted-foreground">
+                      <span className="truncate">{selectedImageFile?.name}</span>
+                      <button
+                        type="button"
+                        onClick={clearSelectedImage}
+                        className="inline-flex items-center gap-1 text-destructive hover:underline shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full flex flex-col items-center justify-center gap-2 py-5 px-4 rounded-lg border-2 border-dashed border-border hover:border-primary/60 bg-input-background transition-colors text-sm text-muted-foreground"
+                  >
+                    <Upload className="w-5 h-5 text-primary" />
+                    <span>Select a JPEG, PNG, or WebP image (max 5 MB)</span>
+                  </button>
+                )}
+
+                {imagePreviewUrl && (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full py-2 px-3 rounded-lg border border-border text-sm hover:bg-muted transition-colors"
+                  >
+                    Choose Different Image
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2 pt-2">
+                <button
+                  type="button"
+                  disabled={isRetryingUpload || !selectedImageFile}
+                  onClick={handleRetryImageUpload}
+                  className="w-full py-3 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-60 transition-colors font-medium shadow-md inline-flex items-center justify-center gap-2"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isRetryingUpload ? "animate-spin" : ""}`} />
+                  {isRetryingUpload ? "Retrying Upload..." : "Retry Image Upload"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate("/dashboard")}
+                  className="w-full py-3 rounded-lg border border-border hover:bg-muted transition-colors font-medium text-sm"
+                >
+                  Continue to Dashboard
+                </button>
+              </div>
+            </div>
+          ) : isForgotPassword ? (
             <form onSubmit={handleForgotPasswordSubmit} className="space-y-4">
               {error && (
                 <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4">
@@ -399,14 +602,63 @@ export function LoginPage() {
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium mb-2">Image URL (Optional)</label>
+                    <label className="block text-sm font-medium mb-2">
+                      Profile Image (Optional)
+                    </label>
                     <input
-                      type="url"
-                      value={formData.imageUrl}
-                      onChange={(e) => setFormData({ ...formData, imageUrl: e.target.value })}
-                      placeholder="https://images.unsplash.com/..."
-                      className="w-full px-4 py-3 rounded-lg border border-border bg-input-background focus:outline-none focus:ring-2 focus:ring-primary"
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleImageSelect}
+                      aria-label="Upload provider profile image"
+                      className="hidden"
                     />
+                    {imagePreviewUrl ? (
+                      <div className="rounded-lg border border-border bg-input-background p-3 space-y-2">
+                        <img
+                          src={imagePreviewUrl}
+                          alt="Provider profile preview"
+                          className="w-full h-40 object-cover rounded-md"
+                        />
+                        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                          <span className="truncate">{selectedImageFile?.name}</span>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => fileInputRef.current?.click()}
+                              className="text-primary hover:underline"
+                            >
+                              Change
+                            </button>
+                            <button
+                              type="button"
+                              onClick={clearSelectedImage}
+                              className="inline-flex items-center gap-1 text-destructive hover:underline"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="w-full flex flex-col items-center justify-center gap-2 py-5 px-4 rounded-lg border-2 border-dashed border-border hover:border-primary/60 bg-input-background transition-colors text-center"
+                      >
+                        <Upload className="w-5 h-5 text-primary" />
+                        <span className="text-sm font-medium text-foreground">
+                          Upload Profile Image
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          JPEG, PNG, or WebP · Max 5 MB (optional)
+                        </span>
+                      </button>
+                    )}
+                    {imageError && (
+                      <p className="text-xs text-destructive mt-2">{imageError}</p>
+                    )}
                   </div>
                 </>
               )}
@@ -454,9 +706,18 @@ export function LoginPage() {
 
               <button
                 type="submit"
-                className="w-full py-3 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors font-medium shadow-md"
+                disabled={isSubmitting}
+                className="w-full py-3 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-60 transition-colors font-medium shadow-md"
               >
-                {isLogin ? "Sign In" : "Create Account"}
+                {isSubmitting
+                  ? isLogin
+                    ? "Signing In..."
+                    : selectedImageFile && userType === "provider"
+                      ? "Creating Account & Uploading Image..."
+                      : "Creating Account..."
+                  : isLogin
+                    ? "Sign In"
+                    : "Create Account"}
               </button>
             </form>
           )}
@@ -467,6 +728,7 @@ export function LoginPage() {
               onClick={() => {
                 setIsLogin(!isLogin);
                 setIsForgotPassword(false);
+                resetUploadRecoveryState();
                 setError("");
                 setInfoMessage("");
               }}

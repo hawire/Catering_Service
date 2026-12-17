@@ -130,7 +130,6 @@ export const register = async (userData: {
   category?: string;
   startingPricePerPerson?: number;
   menuItems?: string[];
-  imageUrl?: string;
   description?: string;
   userType: string;
 }): Promise<AuthResponse> => {
@@ -142,6 +141,48 @@ export const register = async (userData: {
     setStoredSession(res.user, res.token);
   }
   return res;
+};
+
+export interface ProviderImageUploadResponse {
+  message: string;
+  imageUrl: string;
+  user: ApiUser;
+}
+
+export const uploadProviderImage = async (file: File): Promise<ProviderImageUploadResponse> => {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  const formData = new FormData();
+  formData.append('image', file);
+
+  const response = await fetch(`${API_BASE}/uploads/provider-image`, {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: formData,
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    let errorMessage = `Image upload failed (${response.status})`;
+    try {
+      const parsed = JSON.parse(errorText);
+      if (parsed.error) errorMessage = parsed.error;
+    } catch {
+      if (errorText) errorMessage = errorText;
+    }
+    throw new Error(errorMessage);
+  }
+
+  const data = (await response.json()) as ProviderImageUploadResponse;
+  if (data.user) {
+    setStoredSession(data.user);
+  }
+  return data;
 };
 
 export const changePassword = async (passwords: {

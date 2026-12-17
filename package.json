@@ -12,7 +12,8 @@
     "test:security": "node backend/verify-security.mjs",
     "test:db": "node backend/verify-database.mjs",
     "test:recovery": "node backend/verify-password-recovery.mjs",
-    "test:all": "node backend/verify-security.mjs && node backend/verify-database.mjs && node backend/verify-password-recovery.mjs"
+    "test:upload": "node backend/verify-provider-image-upload.mjs",
+    "test:all": "node backend/verify-security.mjs && node backend/verify-database.mjs && node backend/verify-password-recovery.mjs && node backend/verify-provider-image-upload.mjs"
   },
   "dependencies": {
     "@emotion/react": "11.14.0",
@@ -63,6 +64,7 @@
     "jspdf": "^4.2.1",
     "lucide-react": "0.487.0",
     "motion": "12.23.24",
+    "multer": "^2.5.0",
     "next-themes": "0.4.6",
     "pg": "^8.23.1",
     "react-day-picker": "8.10.1",
