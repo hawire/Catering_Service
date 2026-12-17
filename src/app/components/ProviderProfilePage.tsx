@@ -2,7 +2,7 @@ import React, { useEffect, useState, type FormEvent } from "react";
 import { useParams, Link } from "react-router";
 import { MapPin, Star, Phone, Mail, Clock, Users, ChevronRight, Heart, Pencil, X } from "lucide-react";
 import { ImageWithFallback } from "./figma/ImageWithFallback";
-import { fetchProviderById, Provider } from "../../data/providers";
+import { fetchProviderById, getFoodImageForDish, Provider } from "../../data/providers";
 import { createReview, getReviewsByProvider } from "../../services/api";
 
 type MenuSection = {
@@ -88,13 +88,13 @@ export function ProviderProfilePage() {
           name: "Doro Wat",
           description: "Traditional spicy chicken stew with hard-boiled eggs, served with injera",
           price: "450 Birr/platter",
-          image: "https://images.unsplash.com/photo-1765338915553-6e02fe63ff4f?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&w=400",
+          image: getFoodImageForDish("Doro Wat"),
         },
         {
           name: "Kitfo",
           description: "Minced raw beef mixed with mitmita and Ethiopian butter",
           price: "550 Birr/platter",
-          image: "https://images.unsplash.com/photo-1640116345144-8fca02e277b8?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&w=400",
+          image: getFoodImageForDish("Kitfo"),
         },
       ],
     },
@@ -105,13 +105,13 @@ export function ProviderProfilePage() {
           name: "Tibs",
           description: "Sautéed meat with onions, peppers, and Ethiopian spices",
           price: "400 Birr/platter",
-          image: "https://images.unsplash.com/photo-1679917010073-ead631d41d91?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&w=400",
+          image: getFoodImageForDish("Tibs"),
         },
         {
           name: "Shiro",
           description: "Ground chickpea stew with Ethiopian spices",
           price: "300 Birr/platter",
-          image: "https://images.unsplash.com/photo-1630861413071-a424a4d6d155?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&w=400",
+          image: getFoodImageForDish("Shiro"),
         },
       ],
     },
@@ -122,7 +122,7 @@ export function ProviderProfilePage() {
           name: "Coffee Ceremony",
           description: "Traditional Ethiopian coffee ceremony for your guests",
           price: "200 Birr/session",
-          image: "https://images.unsplash.com/photo-1630861412229-67e2acb44b7a?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&w=400",
+          image: getFoodImageForDish("Coffee Ceremony"),
         },
       ],
     },

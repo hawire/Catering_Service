@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { Search, UtensilsCrossed, Calendar, Users, Star, MapPin, ChevronRight } from "lucide-react";
 import { ImageWithFallback } from "./figma/ImageWithFallback";
-import { fetchAllProviders, Provider } from "../../data/providers";
+import { fetchAllProviders, FOOD_IMAGES, Provider } from "../../data/providers";
 import React, { useState, useEffect } from "react";
 import logoUrl from "../../assets/caterlink-logo.png";
 
@@ -21,28 +21,28 @@ export function LandingPage() {
       name: "Wedding Catering",
       description: "Traditional Ethiopian wedding feasts",
       icon: Users,
-      image: "https://images.unsplash.com/photo-1691826280486-2a7f9a40441c?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&w=600",
+      image: FOOD_IMAGES.default,
     },
     {
       value: "holiday",
       name: "Holiday Meals",
       description: "Celebrate Ethiopian holidays authentically",
       icon: Calendar,
-      image: "https://images.unsplash.com/photo-1765338915553-6e02fe63ff4f?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&w=600",
+      image: FOOD_IMAGES.doro,
     },
     {
       value: "corporate",
       name: "Corporate Events",
       description: "Impress your clients with Ethiopian cuisine",
       icon: UtensilsCrossed,
-      image: "https://images.unsplash.com/photo-1640116345144-8fca02e277b8?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&w=600",
+      image: FOOD_IMAGES.beyaynetu,
     },
     {
       value: "traditional",
       name: "Traditional Dishes",
       description: "Authentic injera, doro wat, tibs & more",
       icon: UtensilsCrossed,
-      image: "https://images.unsplash.com/photo-1630861413071-a424a4d6d155?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&w=600",
+      image: FOOD_IMAGES.tibs,
     },
   ];
 
@@ -114,7 +114,7 @@ export function LandingPage() {
             <div className="relative">
               <div className="aspect-square rounded-3xl overflow-hidden shadow-2xl">
                 <ImageWithFallback
-                  src="https://images.unsplash.com/photo-1765338915553-6e02fe63ff4f?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&w=1200"
+                  src={FOOD_IMAGES.default}
                   alt="Ethiopian food platter with injera and stews"
                   className="w-full h-full object-cover"
                 />
